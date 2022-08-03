@@ -1,0 +1,6 @@
+name: nginx
+
+image:
+  repository: nginx
+  # Overrides the image tag whose default is the chart appVersion.
+  tag: 1.23.1-alpine

@@ -1,0 +1,1 @@
+Release "{{ .Release.Name }}" in "{{ .Release.Namespace }}" has installed.

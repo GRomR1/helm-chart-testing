@@ -1,0 +1,31 @@
+suite: test nginx deployment
+templates:
+  - deployment.yaml
+tests:
+  - it: deployment should render
+    asserts:
+      - isKind:
+          of: Deployment
+      - hasDocuments:
+          count: 1
+  # - it: should work
+  #   set:
+  #     image.tag: latest
+  #   asserts:
+  #     - isKind:
+  #         of: Deployment
+  #     - matchRegex:
+  #         path: metadata.name
+  #         pattern: -my-chart$
+  #     - equal:
+  #         path: spec.template.spec.containers[0].image
+  #         value: nginx:latest
+    # - it: init container should be present
+    #   values:
+    #     - ./values/deployment_values.yaml
+    #   asserts:
+    #     - isKind:
+    #         of: Deployment
+    #     - equal:
+    #         path: spec.template.spec.initContainers[0].name
+    #         value: busybox

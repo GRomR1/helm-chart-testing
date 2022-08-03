@@ -1,0 +1,9 @@
+# See https://github.com/helm/chart-testing#configuration
+remote: origin
+target-branch: main
+chart-dirs:
+  - ./mychart
+charts:
+  - mychart
+helm-extra-args: --timeout=120s
+validate-maintainers: false

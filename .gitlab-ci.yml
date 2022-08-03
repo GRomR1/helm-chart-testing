@@ -1,0 +1,107 @@
+stages:
+  - check
+  - install
+
+default:
+  tags:
+    - kubernetes
+
+ct-lint:
+  stage: check
+  image: quay.io/helmpack/chart-testing:v3.7.0
+  script:
+    # ct will check origin/master for change, so we need to fetch remote branches or it will fail
+    - git fetch
+    # --chart-dirs specify the parent folder(s) for your charts, linting occurs only if something has changed in one the charts
+    - ct lint  --debug --chart-dirs=./mychart --validate-maintainers=false  --target-branch=main --remote=origin --print-config --charts=mychart
+
+variables:
+  # Название создаваемого кластера kubernetes
+  CI_KIND_CLUSTER_NAME: k8s-test
+  # Для удобства переписываем в переменные имаджи нод с дайджестами
+  # в соответствии с используемой версией KinD
+  CI_KIND_IMAGE_1_20: 'kindest/node:v1.20.7@sha256:cbeaf907fc78ac97ce7b625e4bf0de16e3ea725daf6b04f930bd14c67c671ff9'
+  CI_KIND_IMAGE_1_21: 'kindest/node:v1.21.1@sha256:69860bda5563ac81e3c0057d654b5253219618a22ec3a346306239bba8cfa1a6'
+  CI_KIND_IMAGE_1_22: 'kindest/node:v1.22.9@sha256:8135260b959dfe320206eb36b3aeda9cffcb262f4b44cda6b33f7bb73f453105'
+  CI_KIND_IMAGE_1_23: 'kindest/node:v1.23.6@sha256:b1fa224cc6c7ff32455e0b1fd9cbfd3d3bc87ecaa8fcb06961ed1afb3db0f9ae'
+  CI_KIND_IMAGE_1_24: 'kindest/node:v1.24.0@sha256:0866296e693efe1fed79d5e6c7af8df71fc73ae45e3679af05342239cdc5bc8e'
+  # Указываем, какой образ будем использовать в этом пайплайне
+  CI_KIND_IMAGE: $CI_KIND_IMAGE_1_24
+  CI_CT_VER: v3.7.0
+  CI_KIND_VERSION: v0.14.0
+  CI_HELM_VER: v3.9.3
+  # Выбираем версию kubectl, соответственно используемой версии kubernetes
+  CI_KUBECTL_VER: v1.24.3
+
+.get-kube-binaries: &get-kube-binaries
+  - wget -nv -O /usr/local/bin/kind "https://github.com/kubernetes-sigs/kind/releases/download/${CI_KIND_VERSION}/kind-linux-amd64"
+  - chmod +x /usr/local/bin/kind
+  - wget -nv -O /usr/local/bin/kubectl "https://storage.googleapis.com/kubernetes-release/release/${CI_KUBECTL_VER}/bin/linux/amd64/kubectl"
+  - chmod +x /usr/local/bin/kubectl
+
+.install-ct: &install-ct
+  - |
+    export CT_URL="https://github.com/helm/chart-testing/releases/download/${CI_CT_VER}"
+    export CT_TAR_FILE="chart-testing_${CI_CT_VER#v}_linux_amd64.tar.gz"
+    echo "install chart-testing ${CI_CT_VER} from \"${CT_URL}/${CT_TAR_FILE}\""
+    mkdir -p /tmp/ct /etc/ct
+    wget -O "/tmp/${CT_TAR_FILE}" "${CT_URL}/${CT_TAR_FILE}"
+    tar -xzvf "/tmp/${CT_TAR_FILE}" -C /tmp/ct
+    mv /tmp/ct/etc/chart_schema.yaml /etc/ct/chart_schema.yaml
+    mv /tmp/ct/etc/lintconf.yaml /etc/ct/lintconf.yaml
+    mv /tmp/ct/ct /usr/local/bin/ct
+    rm -rf /tmp/ct
+    ct version
+
+.install-helm: &install-helm
+  - |
+    export HELM_URL="https://get.helm.sh"
+    export HELM_TAR_FILE="helm-${CI_HELM_VER}-linux-amd64.tar.gz"
+    echo "install HELM ${CI_HELM_VER} from \"${HELM_URL}/${HELM_TAR_FILE}\""
+    mkdir -p /tmp/helm
+    wget -nv -O "/tmp/${HELM_TAR_FILE}" "${HELM_URL}/${HELM_TAR_FILE}"
+    tar -xzvf "/tmp/${HELM_TAR_FILE}" -C /tmp/helm
+    mv /tmp/helm/linux-amd64/helm /usr/local/bin/helm
+    rm -rf /tmp/helm
+    chmod +x /usr/local/bin/helm
+    helm version
+
+
+ct-install:
+  variables:
+    # Use TLS https://docs.gitlab.com/ee/ci/docker/using_docker_build.html#tls-enabled
+    DOCKER_HOST: "tcp://docker:2376/"
+    # DOCKER_TLS_CERTDIR: ""
+    DOCKER_TLS_CERTDIR: "/certs"
+    DOCKER_DRIVER: overlay2
+  stage: install
+  services:
+  - name: docker:20.10-dind
+    alias: docker
+  image: docker:20.10-git
+  tags:
+    - dcmgate-docker-runner
+  script:
+  - apk add --no-cache openssl curl bash
+  # Добавляем недостающие бинари
+  - *get-kube-binaries
+  - *install-ct
+  - *install-helm
+  # разворачиваем KinD
+  - >-
+    kind create cluster
+    --name ${CI_KIND_CLUSTER_NAME}
+    --image ${CI_KIND_IMAGE}
+    --config=kind-cluster.yaml
+    --wait 5m
+  - kind get kubeconfig --name ${CI_KIND_CLUSTER_NAME} | sed -e 's/0.0.0.0/docker/g' > kubeconfig.yaml
+  - export KUBECONFIG=$(pwd)/kubeconfig.yaml
+  # - cat "$KUBECONFIG"
+  - kubectl version
+  - kubectl cluster-info
+  # Разворачиваем наши чарты
+  - ct install --debug --build-id $CI_JOB_ID --config ct.yaml
+  after_script:
+  # не обязательно, т.к. сервис все равно будет погашен с завершением джобы
+  - kind delete cluster --name ${CI_KIND_CLUSTER_NAME}
+
